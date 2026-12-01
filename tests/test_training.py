@@ -11,6 +11,7 @@ from typing import Any
 from unittest.mock import patch
 
 import numpy as np
+import pandas as pd
 import pytest
 import torch
 from torch import nn
@@ -25,7 +26,7 @@ from src.training.meta_trainer import (
     run_training,
     temporal_oversample,
 )
-from src.utils.metrics import accuracy_with_ci, per_class_confusion
+from src.utils.metrics import accuracy_with_ci, per_class_confusion, per_class_f1
 
 
 # ---------------------------------------------------------------------------
@@ -62,6 +63,17 @@ def test_per_class_confusion_counts() -> None:
     assert cm.loc['c', 'c'] == 1
     assert cm.loc['a', 'c'] == 1
     assert int(cm.to_numpy().sum()) == len(preds)
+
+
+def test_per_class_f1_from_confusion() -> None:
+    # rows true, columns predicted; class 'c' is never predicted
+    cm = pd.DataFrame([[8, 2, 0], [1, 9, 0], [5, 5, 0]], index=list('abc'), columns=list('abc'))
+    f1 = per_class_f1(cm)
+    assert f1.loc['a', 'precision'] == pytest.approx(8 / 14)
+    assert f1.loc['a', 'recall'] == pytest.approx(0.8)
+    assert f1.loc['a', 'f1'] == pytest.approx(2 * 8 / (14 + 10))
+    assert f1.loc['c'].tolist() == [0.0, 0.0, 0.0]
+    assert f1['f1'].mean() == pytest.approx((16 / 24 + 18 / 26 + 0) / 3)
 
 
 # ---------------------------------------------------------------------------

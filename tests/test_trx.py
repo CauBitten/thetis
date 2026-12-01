@@ -271,3 +271,11 @@ def test_trx_train_then_eval_end_to_end(tmp_path: Path, monkeypatch: pytest.Monk
     speed = run_eval(ckpt, None, tmp_path / 'outputs', n_episodes=3, device_arg='cpu', speed_split='beginner_to_expert')
     assert speed['speed_split'] == 'beginner_to_expert'
     assert (tmp_path / 'outputs' / 'results' / 'unittest_trx' / 'metrics_beginner_to_expert.json').exists()
+
+    # a checkpoint trained elsewhere (Kaggle) carries that machine's paths; the overrides replace them
+    blob['config']['data'].update(manifest_path='/nonexistent/manifest.csv', dataset_root='/nonexistent')
+    moved = tmp_path / 'moved.pt'
+    torch.save(blob, moved)
+    local = run_eval(moved, None, tmp_path / 'outputs', n_episodes=3, device_arg='cpu',
+                     manifest_path=manifest_path, dataset_root=tmp_path)
+    assert local['per_episode_accuracies'] == payload['per_episode_accuracies']

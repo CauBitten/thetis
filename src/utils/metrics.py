@@ -6,6 +6,7 @@ The two staples of FSAR reporting:
   the convention used since Snell et al. (Prototypical Networks).
 - ``per_class_confusion``: confusion matrix as a labeled DataFrame for plots
   and tables.
+- ``per_class_f1``: precision, recall and F1 per class, derived from that matrix.
 '''
 from __future__ import annotations
 
@@ -65,4 +66,28 @@ def per_class_confusion(
     return pd.DataFrame(matrix, index=list(class_names), columns=list(class_names))
 
 
-__all__ = ['accuracy_with_ci', 'per_class_confusion']
+def per_class_f1(confusion: pd.DataFrame) -> pd.DataFrame:
+    '''Precision, recall and F1 per class from a confusion matrix of counts.
+
+    Rows are true labels, columns are predicted labels, as in ``per_class_confusion``.
+    A class that is never predicted gets precision and F1 of 0 (scikit-learn's
+    ``zero_division=0``). The macro F1 is ``result['f1'].mean()``.
+    '''
+    matrix = confusion.to_numpy(dtype=np.float64)
+    hits = np.diag(matrix)
+    predicted, actual = matrix.sum(axis=0), matrix.sum(axis=1)
+
+    def ratio(num: np.ndarray, den: np.ndarray) -> np.ndarray:
+        return np.divide(num, den, out=np.zeros_like(num), where=den > 0)
+
+    return pd.DataFrame(
+        {
+            'precision': ratio(hits, predicted),
+            'recall': ratio(hits, actual),
+            'f1': ratio(2 * hits, predicted + actual),
+        },
+        index=confusion.index,
+    )
+
+
+__all__ = ['accuracy_with_ci', 'per_class_confusion', 'per_class_f1']
