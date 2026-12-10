@@ -204,8 +204,10 @@ def assemble_episode_tensors(
             query_ids.append(sid)
             query_labels.append(class_to_idx[cls])
 
-    support = loader.load(support_ids).to(device, non_blocking=True)
-    query = loader.load(query_ids).to(device, non_blocking=True)
+    # Blocking copies: non_blocking only helps from pinned memory (a no-op here on
+    # CUDA) and on MPS it corrupts the tensor once the temporary is freed.
+    support = loader.load(support_ids).to(device)
+    query = loader.load(query_ids).to(device)
     return {
         'support': support,
         'query': query,
@@ -457,7 +459,7 @@ def _supervised_epoch(
     accs: list[float] = []
     for start in range(0, len(order), batch_size)[:max_batches]:
         idx = order[start : start + batch_size]
-        videos = loader.load([sample_ids[i] for i in idx]).to(device, non_blocking=True)
+        videos = loader.load([sample_ids[i] for i in idx]).to(device)
         targets = torch.as_tensor(labels[idx], dtype=torch.long, device=device)
         optimizer.zero_grad(set_to_none=True)
         with amp_ctx:

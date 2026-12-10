@@ -124,15 +124,22 @@ def run_eval(
     speed_split: str = 'none',
     k_shot: int | None = None,
     head: str | None = None,
+    manifest_path: str | Path | None = None,
+    dataset_root: str | Path | None = None,
 ) -> dict[str, Any]:
     '''Evaluate a checkpoint against ``meta_test`` episodes.
 
     ``k_shot`` overrides the config's K; ``head`` scores with another method's head,
     loading only the checkpoint's encoder (so the head must have no weights: protonet).
+    ``manifest_path`` / ``dataset_root`` replace the paths saved in the checkpoint,
+    which belong to the machine that trained it (``/kaggle/...``).
     '''
     ckpt_path = Path(checkpoint_path).resolve()
     blob = torch.load(ckpt_path, map_location='cpu', weights_only=False)
     cfg: dict[str, Any] = blob['config']
+    for key, value in (('manifest_path', manifest_path), ('dataset_root', dataset_root)):
+        if value is not None:
+            cfg['data'][key] = str(value)
     if k_shot is not None:
         if episodes_jsonl is not None:
             raise ValueError('--k-shot re-samples the episodes; it cannot be combined with --episodes')
@@ -277,6 +284,19 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument('--n-episodes', type=int, default=None)
     parser.add_argument('--device', type=str, default=None)
     parser.add_argument(
+        '--manifest',
+        type=Path,
+        default=None,
+        help="Manifest CSV, overriding the path saved in the checkpoint (needed when it was trained on "
+        'another machine, e.g. Kaggle).',
+    )
+    parser.add_argument(
+        '--dataset-root',
+        type=Path,
+        default=None,
+        help='Dataset root, overriding the path saved in the checkpoint.',
+    )
+    parser.add_argument(
         '--k-shot',
         type=int,
         default=None,
@@ -310,6 +330,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         speed_split=args.speed_split,
         k_shot=args.k_shot,
         head=args.head,
+        manifest_path=args.manifest,
+        dataset_root=args.dataset_root,
     )
     return 0
 

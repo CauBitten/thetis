@@ -1,16 +1,16 @@
 # Thetis — Few-Shot Action Recognition para Golpes de Tênis
 
-Pesquisa e implementação de métodos de **Few-Shot Learning (FSL)** aplicados ao reconhecimento de ações específicas em vídeos de tênis. Os experimentos são conduzidos sobre o dataset [THETIS](https://github.com/THETIS-dataset/dataset), adaptado ao protocolo **N-way K-shot** padrão da literatura de Few-Shot Action Recognition (FSAR).
+Pesquisa e implementação de métodos de **Few-Shot Learning (FSL)** aplicados ao reconhecimento de ações específicas em vídeos de tênis. Os experimentos são conduzidos sobre o dataset [THETIS](https://github.com/THETIS-dataset/dataset), adaptado ao protocolo **N-way K-shot** padrão da literatura de Few-Shot Action Recognition (FSAR). Quatro métodos de FSAR são comparados com um modelo supervisionado convencional, em cinco modalidades.
 
 ---
 
 ## Contexto e motivação
 
-O reconhecimento de ações em vídeo evoluiu fortemente com arquiteturas profundas treinadas em datasets massivos (Kinetics-400, ~400 classes, ~600k vídeos). Em domínios esportivos específicos, no entanto, a anotação é cara e exige especialistas, e classes vizinhas (por exemplo, *forehand topspin* vs *forehand flat*, ou *saque plano* vs *saque slice*) têm baixa variância visual. Datasets de tênis como o Tennis7 possuem poucas dezenas de exemplos por classe, o que torna inviável o paradigma supervisionado tradicional.
+O reconhecimento de ações em vídeo evoluiu fortemente com arquiteturas profundas treinadas em datasets massivos (Kinetics-400: 400 classes, pelo menos 400 clipes por classe). Em domínios esportivos específicos, no entanto, a anotação é cara e exige especialistas, e classes vizinhas (por exemplo, *saque plano* vs *saque slice*) têm baixa variância visual. No paradigma supervisionado tradicional, reconhecer um golpe novo exige coletar e anotar centenas de vídeos e treinar o modelo de novo.
 
-Este projeto investiga como métodos de **Few-Shot Action Recognition** se comportam nesse cenário, com atenção a duas dificuldades específicas do tênis:
+Este projeto investiga como métodos de **Few-Shot Action Recognition** se comportam nesse cenário e se superam um modelo supervisionado convencional, com atenção a duas dificuldades específicas do tênis:
 
-- variação de velocidade do mesmo golpe entre jogadores de níveis distintos (iniciante, amador, profissional);
+- diferença de nível técnico entre os jogadores (o THETIS tem iniciantes e especialistas);
 - granularidade fina entre classes vizinhas, que compartilham boa parte da cinemática.
 
 A avaliação segue o protocolo **N-way K-shot** consolidado por Snell et al. (Prototypical Networks): o modelo recebe N classes novas com K exemplos rotulados (suporte) e classifica consultas dessas classes.
@@ -19,28 +19,50 @@ A avaliação segue o protocolo **N-way K-shot** consolidado por Snell et al. (P
 
 ## Perguntas de pesquisa
 
-1. Entre os métodos de FSAR recentes, quais entregam melhor desempenho no reconhecimento de golpes específicos de tênis?
-2. Como esses métodos lidam com a variação de velocidade do mesmo golpe entre jogadores de níveis diferentes?
-3. A combinação de **pose 2D**, **fluxo óptico** e **descrições textuais** melhora a discriminação de classes de granularidade fina, em comparação com métodos puramente RGB?
-4. É possível obter desempenho competitivo com apenas 5 exemplos por classe (5-way 5-shot)?
+1. Métodos de FSAR reconhecem golpes de tênis ausentes do treinamento, a partir de 1 ou 5 vídeos rotulados por classe, melhor que um modelo supervisionado convencional?
+2. Quanto dessa diferença vem do treinamento em episódios e quanto do classificador usado no teste?
+3. Como o desempenho varia entre as cinco modalidades do THETIS?
+4. O que acontece quando suporte e consulta vêm de jogadores de níveis técnicos diferentes?
 
 ---
 
 ## Métodos avaliados
 
-A comparação cobre famílias representativas de FSAR:
+A comparação cobre quatro métodos de FSAR e um modelo supervisionado de referência:
 
-| Família | Método | Referência |
-| --- | --- | --- |
-| Metric learning (baseline) | Prototypical Networks | Snell et al. |
-| Cross-attention temporal | TRX | Perrett et al. |
-| Alinhamento multi-velocidade | MVP-Shot | — |
-| Multimodal (vídeo + texto) | SAFSAR | Tang et al. |
-| Baseado em pose | VPD | Hong et al. |
-| Movimento denso | SOAP | — |
-| Atenção bidirecional fina | BAM + CML | — |
+| Família | Método | Extrator (pré-treinamento) | Referência |
+| --- | --- | --- | --- |
+| Metric learning | Prototypical Networks (ProtoNet) | R(2+1)D-18 (Kinetics-400) | Snell et al. (2017) |
+| Cross-attention temporal | TRX | ResNet-50 (ImageNet) | Perrett et al. (2021) |
+| Alinhamento multi-velocidade (vídeo + texto) | MVP-Shot | CLIP ResNet-50 | Qu et al. (2025) |
+| Multimodal (vídeo + texto) | SAFSAR | VideoMAE-Base (Kinetics-400) + BERT-Base | Tang et al. (2024) |
+| Supervisionado convencional | *Baseline* de Chen et al. | R(2+1)D-18 (Kinetics-400) | Chen et al. (2019) |
+
+O ProtoNet e o supervisionado usam o mesmo extrator, o mesmo pré-treinamento e os mesmos dados, o que isola o efeito do treinamento em episódios. O supervisionado é avaliado com dois classificadores no teste: uma camada linear ajustada no suporte e o protótipo mais próximo.
 
 A intenção não é propor uma arquitetura nova, mas comparar sistematicamente as abordagens no domínio do tênis.
+
+---
+
+## Resultados
+
+Acurácia média de meta-teste (%) em 1.000 episódios 3-way, nos três golpes ausentes do treinamento (`backhand2hands`, `forehand_volley`, `slice_service`). Cada célula traz 1-shot / 5-shot.
+
+| Método | RGB | Profundidade | Silhueta | Esqueleto 2D | Esqueleto 3D |
+| --- | --- | --- | --- | --- | --- |
+| ProtoNet | 81,7 / 90,9 | 77,1 / 86,2 | 76,1 / 84,8 | 78,5 / 89,2 | 79,0 / 84,0 |
+| TRX | 91,3 / 93,2 | 82,4 / 92,2 | 83,1 / 89,8 | 86,7 / 88,8 | 81,0 / 86,7 |
+| MVP-Shot | 77,0 / 85,3 | 59,9 / 82,6 | 60,4 / 76,6 | 58,5 / 80,3 | 57,6 / 77,9 |
+| SAFSAR | 73,9 / 85,9 | 81,5 / 81,0 | 77,5 / 75,4 | 79,1 / 79,1 | 65,7 / 76,9 |
+| Supervisionado + protótipo | 75,3 / 85,2 | 74,4 / 85,5 | 71,1 / 82,4 | 74,2 / 86,4 | 69,6 / 80,4 |
+| Supervisionado + linear | 75,9 / 84,6 | 74,4 / 83,0 | 70,9 / 81,4 | 75,2 / 83,7 | 69,1 / 78,5 |
+
+- Com o mesmo extrator, o ProtoNet supera o supervisionado nas dez combinações de modalidade e K, por 0,7 a 9,5 pontos percentuais.
+- O TRX tem a maior acurácia em nove das dez combinações.
+- O MVP-Shot e o SAFSAR ficam abaixo do supervisionado em 14 das 20 combinações.
+- Com suporte de especialistas e consulta de iniciantes, todas as configurações perdem acurácia em 5-shot, 3,2 pontos percentuais em média.
+
+Cada configuração foi treinada uma única vez, com uma única partição de classes. As 180 avaliações (6 configurações × 5 modalidades × 2 valores de K × 3 cenários), com intervalo de confiança e F1 por classe, estão em [`experiments/results.csv`](experiments/results.csv).
 
 ---
 
@@ -48,12 +70,12 @@ A intenção não é propor uma arquitetura nova, mas comparar sistematicamente 
 
 Os experimentos usam o **THETIS (Three dimEnsional TennIs Shots)**, capturado com Kinect:
 
-- **8.374 sequências de vídeo**
+- **8.374 vídeos** de **1.980 execuções** (55 jogadores × 12 golpes × 3 repetições); os esqueletos existem para 1.217 delas
 - **55 sujeitos**: p1–p31 iniciantes, p32–p55 especialistas
 - **12 classes**: Backhand, Backhand 2 mãos, Backhand slice, Backhand volley, Forehand flat, Forehand open stance, Forehand slice, Forehand volley, Serviço flat, Serviço kick, Serviço slice, Smash
-- **5 modalidades**: RGB, Depth, Mask (silhueta), Skeleton 2D, Skeleton 3D
+- **5 modalidades**: RGB, Depth, Mask (silhueta), Skeleton 2D, Skeleton 3D (os esqueletos são vídeos do esqueleto renderizado, não coordenadas)
 
-> **Observação metodológica.** O THETIS, em sua forma original, possui centenas de exemplos por classe e portanto não é, por si só, um benchmark few-shot. Neste projeto ele é usado como base experimental: subamostragens controladas das 12 classes geram episódios **N-way K-shot** (tipicamente 5-way 1-shot e 5-way 5-shot) que simulam o cenário de escassez de dados. A divisão de classes entre meta-train, meta-val e meta-test é detalhada em `experiments/configs/`. A inclusão do Tennis7 como dataset complementar para validação cruzada está prevista.
+> **Observação metodológica.** O THETIS, em sua forma original, possui centenas de exemplos por classe e portanto não é, por si só, um benchmark few-shot. Neste projeto ele é usado como base experimental: subamostragens controladas das 12 classes geram episódios **N-way K-shot** (5-way no meta-treino e 3-way em validação e teste, com K = 1 e K = 5) que simulam o cenário de escassez de dados. A divisão de classes entre meta-train, meta-val e meta-test está na seção [Splits](#splits).
 
 ---
 
@@ -69,8 +91,8 @@ Thetis/
 │   └── VIDEO_Skelet3D/
 │
 ├── data/                       # Dados processados (não versionados)
-│   ├── processed/              # Features extraídas: esqueletos normalizados,
-│   │                           # fluxo óptico, embeddings de texto, etc.
+│   ├── processed/              # Manifesto, relatório de integridade e lista de
+│   │                           # clipes excluídos
 │   └── episodes/               # Episódios N-way K-shot pré-amostrados
 │       ├── meta_train/
 │       ├── meta_val/
@@ -81,56 +103,59 @@ Thetis/
 │   │   ├── loader.py           # Parsing das sequências e modalidades
 │   │   ├── episode_sampler.py  # Amostragem N-way K-shot (suporte + consulta)
 │   │   └── augment.py          # Aumentação espaço-temporal
-│   ├── features/
-│   │   ├── pose.py             # Extração e normalização de pose 2D
-│   │   ├── optical_flow.py     # Cálculo de fluxo óptico
-│   │   └── text.py             # Embeddings de descrições textuais dos golpes
 │   ├── models/
 │   │   ├── base.py             # Interface episódica comum (support_state / query_logits)
-│   │   ├── encoders.py         # Encoders de vídeo (R(2+1)D) e por frame (ResNet 2D)
+│   │   ├── encoders.py         # Encoders de vídeo (R(2+1)D-18, VideoMAE) e por frame (ResNet-50, CLIP)
 │   │   ├── factory.py          # config → encoder + cabeça (registro METHODS)
-│   │   ├── protonet.py         # Baseline: Prototypical Networks
-│   │   ├── trx.py              # TRX (cross-attention temporal) — implementado
-│   │   ├── mvp_shot.py         # MVP-Shot (alinhamento multi-velocidade) — implementado
-│   │   ├── safsar.py           # SAFSAR (vídeo + texto) — implementado
-│   │   └── vpd.py              # Video Pose Distillation
+│   │   ├── protonet.py         # Prototypical Networks
+│   │   ├── trx.py              # TRX (cross-attention temporal)
+│   │   ├── mvp_shot.py         # MVP-Shot (alinhamento multi-velocidade, vídeo + texto)
+│   │   ├── safsar.py           # SAFSAR (vídeo + texto)
+│   │   └── supervised.py       # Supervisionado de referência (Baseline de Chen et al.)
 │   ├── training/
-│   │   ├── meta_trainer.py     # Loop de meta-treino episódico
-│   │   └── eval_episodic.py    # Avaliação N-way K-shot
+│   │   ├── meta_trainer.py     # Meta-treino episódico e treino supervisionado
+│   │   ├── eval_episodic.py    # Avaliação N-way K-shot
+│   │   ├── summarize_results.py  # Reúne as avaliações em experiments/results.csv
+│   │   └── article_results.py  # Gera as tabelas e figuras do artigo
 │   └── utils/
 │       ├── metrics.py          # Acurácia média por episódio, IC 95%, F1
 │       └── viz.py              # Visualização de episódios e confusões
 │
 ├── notebooks/
 │   ├── 01_eda.ipynb            # Análise exploratória do THETIS
-│   ├── 02_episode_design.ipynb # Construção dos splits episódicos
-│   ├── 03_results.ipynb        # Análise comparativa entre métodos
-│   ├── kaggle_train_protonet.ipynb  # Meta-treino no Kaggle (5 modalidades × 1/5-shot, com --resume)
-│   ├── kaggle_train_trx.ipynb       # Idem para o TRX (ResNet-50 por frame)
-│   ├── kaggle_train_mvp_shot.ipynb  # Idem para o MVP-Shot (CLIP ResNet-50 + texto)
-│   └── kaggle_train_safsar.ipynb    # Idem para o SAFSAR (VideoMAE-Base + BERT)
+│   ├── kaggle_train_protonet.ipynb    # Meta-treino no Kaggle (5 modalidades × 1/5-shot, com --resume)
+│   ├── kaggle_train_trx.ipynb         # Idem para o TRX (ResNet-50 por frame)
+│   ├── kaggle_train_mvp_shot.ipynb    # Idem para o MVP-Shot (CLIP ResNet-50 + texto)
+│   ├── kaggle_train_safsar.ipynb      # Idem para o SAFSAR (VideoMAE-Base + BERT)
+│   └── kaggle_train_supervised.ipynb  # Treino supervisionado (um modelo por modalidade)
 │
 ├── experiments/
 │   ├── configs/                # Um .yaml por experimento (método × modalidade × N × K)
 │   │   └── README.md           # Referência das chaves de config (defaults, VRAM, limitações)
-│   └── logs/                   # Logs de meta-treino (gerados automaticamente)
+│   ├── logs/                   # Logs de treino (versionados)
+│   └── results.csv             # Todas as avaliações de meta-teste (versionado)
 │
 ├── outputs/
 │   ├── checkpoints/            # Pesos salvos (não versionados)
-│   └── results/                # Métricas, plots e tabelas comparativas
+│   └── results/                # Métricas e matrizes de confusão por avaliação (não versionadas)
 │
 ├── tests/
 │   ├── test_data.py
 │   ├── test_episode_sampler.py
-│   └── test_models.py
+│   ├── test_models.py
+│   ├── test_trx.py
+│   ├── test_mvp_shot.py
+│   ├── test_safsar.py
+│   ├── test_supervised.py
+│   └── test_training.py
 │
 ├── docs/
-│   ├── references/             # PDFs dos artigos de FSAR
+│   ├── article/                # Fonte LaTeX do artigo (não versionada)
 │   └── notes.md                # Anotações de pesquisa
 │
 ├── README.md
 ├── pyproject.toml
-├── setup.py
+├── uv.lock
 ├── Makefile
 └── .gitignore
 ```
@@ -163,15 +188,12 @@ git clone https://github.com/THETIS-dataset/dataset dataset
 
 > O dataset contém vídeos pesados (dezenas de GB). A pasta `dataset/` está no `.gitignore` e **não deve ser versionada**.
 
-### 4. Pré-processar dados e extrair modalidades complementares
+### 4. Pré-processar dados
 
 ```bash
 make preprocess
 # ou diretamente:
-uv run python src/data/loader.py --input dataset/ --output data/ --seed 42
-uv run python src/features/pose.py         --input data/processed/ --output data/processed/pose/
-uv run python src/features/optical_flow.py --input data/processed/ --output data/processed/flow/
-uv run python src/features/text.py         --output data/processed/text/
+uv run python src/data/loader.py --input dataset/ --output data/ --seed 42 --full-integrity
 ```
 
 Isso gera, entre outros artefatos:
@@ -179,7 +201,7 @@ Isso gera, entre outros artefatos:
 - `data/processed/manifest.csv`: tabela por amostra (sujeito, ação, modalidade, sequência, caminho).
 - `data/processed/excluded_clips.json`: clipes descartados da amostragem por
   modalidade (em branco e duplicatas byte a byte). Consumido pelo sampler quando
-  `data.exclude_defective: true`, que é o padrão nos 10 configs.
+  `data.exclude_defective: true`, que é o padrão em todos os configs.
 - `data/processed/integrity_report.json`: relatório de integridade e cobertura por modalidade/classe.
   Inclui três checagens de defeito de dados: `key_collisions` (dois arquivos da
   mesma modalidade caindo na mesma chave `(actor, ação, sequência)`),
@@ -193,7 +215,6 @@ Isso gera, entre outros artefatos:
   uma significa, o defeito já corrigido no `skeleton_2d` e o impacto medido em
   cada modalidade.
 - `data/processed/counts_by_modality_action.csv`: contagens por modalidade e ação.
-- `data/processed/pose/`, `data/processed/flow/`, `data/processed/text/`: features das modalidades complementares.
 
 ### 5. Construir os splits episódicos
 
@@ -305,6 +326,19 @@ uso baixa os pesos do Hugging Face via `transformers` (~800 MB). O artigo não
 publicou código: as escolhas que ele deixa em aberto estão na seção "SAFSAR" de
 [`experiments/configs/README.md`](experiments/configs/README.md).
 
+### Treinar o modelo supervisionado
+
+```bash
+uv run python src/training/meta_trainer.py \
+    --config experiments/configs/supervised_rgb.yaml
+```
+
+*Baseline* de Chen et al.: mesmo encoder, dados e split do ProtoNet, com treino
+convencional (entropia cruzada nas 6 classes de meta-treino, sem episódios). O
+treino não depende de K, então há um config por modalidade e um único modelo,
+avaliado em 1-shot e em 5-shot. Detalhes na seção "Supervisionado" de
+[`experiments/configs/README.md`](experiments/configs/README.md).
+
 Cada run grava, **a cada época**:
 
 - `outputs/checkpoints/<run_id>/last.pt` (modelo + optimizer + histórico) e `best.pt` (melhor val_acc)
@@ -335,7 +369,7 @@ RNG de augmentation reinicia).
 
 Quem não tem GPU local roda por `notebooks/kaggle_train_protonet.ipynb` (ou
 `kaggle_train_trx.ipynb` / `kaggle_train_mvp_shot.ipynb` /
-`kaggle_train_safsar.ipynb`), que clona este
+`kaggle_train_safsar.ipynb` / `kaggle_train_supervised.ipynb`), que clona este
 repositório, monta a config derivada e treina. Ele serve as cinco
 modalidades × {1-shot, 5-shot}: escolha `MODALITY` e `K_SHOT` na seção 1 e o
 resto do notebook se ajusta.
@@ -360,16 +394,39 @@ A métrica principal é **acurácia média sobre N episódios de teste**, report
 - `metrics.json`: mean ± IC 95%, acurácias por episódio, lista de classes.
 - `confusion.csv` + `confusion.png`: matriz de confusão por classe canônica.
 
-**Robustez à velocidade** (pergunta de pesquisa 2): `--speed-split beginner_to_expert`
+**Supervisionado**: o mesmo modelo é avaliado com `--k-shot 1` e `--k-shot 5`
+(arquivos `metrics_<k>shot.json`). `--head protonet` troca o classificador linear
+pela regra do protótipo mais próximo, mantendo o encoder do checkpoint (arquivos
+`metrics_<k>shot_protonet*.json`):
+
+```bash
+uv run python src/training/eval_episodic.py \
+    --checkpoint outputs/checkpoints/supervised_rgb/best.pt --k-shot 5 --head protonet
+```
+
+**Cenários de nível técnico** (pergunta de pesquisa 4): `--speed-split beginner_to_expert`
 monta os episódios de meta-teste com suporte só de iniciantes (p1–p31) e consulta
 só de especialistas (p32–p55); `expert_to_beginner` faz o contrário. Usa o mesmo
 checkpoint, sem treinar de novo, e grava `metrics_<modo>.json` /
-`confusion_<modo>.png` ao lado dos arquivos padrão:
+`confusion_<modo>.png` ao lado dos arquivos padrão. A opção mantém o nome
+`--speed-split`, mas os cenários separam os jogadores por nível; a velocidade de
+execução não é medida.
 
 ```bash
 uv run python src/training/eval_episodic.py \
     --checkpoint outputs/checkpoints/<run_id>/best.pt --speed-split beginner_to_expert
 ```
+
+### Consolidar os resultados e gerar as tabelas do artigo
+
+```bash
+uv run python src/training/summarize_results.py   # outputs/results/*/metrics*.json → experiments/results.csv
+uv run python src/training/article_results.py     # results.csv → docs/article/tables e docs/article/figures
+```
+
+`outputs/` não é versionado, então `experiments/results.csv` é o registro
+versionado dos números reportados. Rode os dois scripts sempre que uma run for
+retreinada ou reavaliada.
 
 ### Rodar os testes
 
@@ -382,10 +439,10 @@ uv run pytest tests/
 ```bash
 make preprocess        # constrói manifest, integrity report e label index
 make episodes-6-3-3    # constrói os splits 6/3/3 com n_way assimétrico (5/3/3)
-make train             # meta-treina (default: ProtoNet RGB 5w5s)
+make train             # meta-treina (default: ProtoNet RGB 5w1s)
 make eval              # avalia um checkpoint em meta_test
 make test              # roda a suíte de testes
-make clean             # limpa logs e arquivos temporários
+make clean             # apaga data/processed, checkpoints, resultados e experiments/logs
 ```
 
 ---
@@ -422,7 +479,7 @@ VRAM/velocidade, limitações conhecidas) está em
 
 ```yaml
 # experiments/configs/protonet_skeleton3d_5w5s.yaml
-method: protonet              # protonet | trx | mvp_shot | safsar | vpd | ...
+method: protonet              # protonet | trx | mvp_shot | safsar | supervised
 run_id: protonet_skeleton3d_5w5s   # fixa outputs/checkpoints/<run_id> e logs/<run_id>
 
 modalities:                   # a Fase 2 aceita uma modalidade por config
@@ -462,6 +519,7 @@ data:
   resize_size: 128
   spatial_size: 112
   cache_decoded: true         # decode 1x -> RAM (~1,9 GB); remove o gargalo de I/O
+  exclude_defective: true     # pula clipes em branco e duplicatas byte a byte do THETIS
 
 seed: 42
 ```
@@ -479,21 +537,23 @@ por combinação:
 
 O TRX, o MVP-Shot e o SAFSAR têm os mesmos 10, com prefixos `trx_`,
 `mvp_shot_` e `safsar_` (`trx_rgb_5w1s.yaml`, …, `safsar_skeleton3d_5w5s.yaml`).
+O supervisionado tem um config por modalidade, sem K (`supervised_rgb.yaml`, …,
+`supervised_skeleton3d.yaml`).
 
-Cenários previstos:
+Cenários avaliados:
 
-- **5-way 1-shot** e **5-way 5-shot**, sobre as 12 classes do THETIS;
-- variantes de modalidade: RGB puro, esqueleto, RGB + pose, RGB + fluxo óptico, RGB + texto (SAFSAR), e combinações;
-- subgrupo de robustez a velocidade: episódios em que o suporte vem de iniciantes (p1–p31) e a consulta de especialistas (p32–p55), e vice-versa.
+- meta-treino **5-way** e teste **3-way**, com **1-shot** e **5-shot**;
+- cinco modalidades, uma por config: RGB, profundidade, silhueta e esqueletos 2D e 3D;
+- cenários de nível técnico: episódios em que o suporte vem de iniciantes (p1–p31) e a consulta de especialistas (p32–p55), e vice-versa.
 
 ---
 
-## Contribuição esperada
+## Contribuição
 
-- Comparação sistemática entre famílias de métodos de FSAR aplicadas ao tênis.
-- Protocolo de avaliação episódica reproduzível sobre o THETIS, com intenção de extensão ao Tennis7.
-- Análise das limitações de cada família frente à variação de velocidade entre jogadores e à granularidade fina entre golpes vizinhos.
-- Avaliação do ganho trazido por modalidades complementares (pose 2D, fluxo óptico, texto) em relação a baselines puramente RGB.
+- Comparação entre quatro métodos de FSAR e um modelo supervisionado convencional no reconhecimento de golpes de tênis, em cinco modalidades.
+- Comparação controlada (mesmo extrator, pré-treinamento e dados) que separa o efeito do treinamento em episódios do efeito do classificador usado no teste.
+- Protocolo de avaliação episódica reproduzível sobre o THETIS: os mesmos 1.000 episódios de teste para todos os métodos, com configs, logs de treino e resultados versionados.
+- Análise por classe e dos cenários em que suporte e consulta vêm de jogadores de níveis técnicos diferentes.
 
 ---
 

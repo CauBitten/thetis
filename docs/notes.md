@@ -5,6 +5,93 @@ o que foi escolhido, alternativas consideradas e os riscos conhecidos.
 
 ---
 
+## 2026-12-10 — Escopo final dos experimentos (versão do artigo)
+
+Avaliados: ProtoNet, TRX, MVP-Shot e SAFSAR, mais o supervisionado de
+referência com dois classificadores no teste (linear e protótipo). São
+6 configurações × 5 modalidades × 2 valores de K × 3 cenários = 180 avaliações,
+todas em `experiments/results.csv`.
+
+**Fora do escopo** (apareciam no README como previstos e não foram implementados):
+
+- VPD, SOAP e BAM + CML;
+- pose 2D, fluxo óptico e embeddings de texto como modalidades complementares
+  (`src/features/` nunca existiu); o texto entra só dentro do MVP-Shot e do SAFSAR;
+- Tennis7 como dataset complementar (segue no README como extensão futura).
+
+**Nomenclatura**: o artigo chama de "cenários de nível técnico" o que o código
+chama de `--speed-split`. Os cenários separam os jogadores por nível (p1–p31
+iniciantes, p32–p55 especialistas); a velocidade de execução não é medida.
+
+**Riscos**:
+
+- Cada configuração foi treinada uma única vez (seed 42), com uma única partição
+  de classes; os intervalos de confiança só cobrem a variação entre episódios de
+  teste.
+- O MVP-Shot e o SAFSAR foram implementados a partir dos artigos, sem o código
+  dos autores.
+
+---
+
+## 2026-11-16 — Modelo supervisionado de referência (Baseline de Chen et al.)
+
+`method: supervised` (`src/models/supervised.py`): mesmo encoder (R(2+1)D-18,
+Kinetics-400), mesmos dados e mesmo split do ProtoNet, com treino convencional
+(entropia cruzada nas 6 classes de meta-treino, sem episódios). No teste o
+encoder fica congelado e cada episódio ajusta um classificador linear novo nos
+K exemplos de suporte; `eval_episodic.py --head protonet` troca esse
+classificador pelo protótipo mais próximo.
+
+Com isso há três configurações que diferem em um fator por vez:
+
+- ProtoNet × supervisionado + protótipo: muda só o treino;
+- supervisionado + protótipo × supervisionado + linear: muda só o classificador
+  do teste.
+
+O treino não depende de K: um modelo por modalidade, avaliado com `--k-shot 1`
+e `--k-shot 5` nos mesmos episódios de teste dos métodos few-shot.
+
+Esta é a comparação não episódica que a entrada "Splits cross-subject e
+cross-action descartados" deixava em aberto. Ela não precisou dos splits
+antigos, porque a avaliação continua episódica, em classes novas.
+
+**Riscos**:
+
+- O ajuste no suporte usa 100 épocas com lote 4; o artigo de Chen et al. fala em
+  "100 iterations". Conferir contra o código dos autores.
+- Os vetores comparados aos protótipos não são centralizados nem normalizados
+  (como no SimpleShot), o que pode subestimar a referência.
+
+---
+
+## 2026-05-22 — Partição 6/3/3 com n_way assimétrico (substitui a 7/2/3)
+
+Os experimentos usam 6 classes de meta-treino, 3 de meta-validação e 3 de
+meta-teste, com episódios 5-way no treino e 3-way em validação e teste. Com
+`seed=42`:
+
+- `meta_train` (6): `backhand, backhand_volley, forehand_openstands, forehand_slice, kick_service, smash`
+- `meta_val` (3): `backhand_slice, flat_service, forehand_flat`
+- `meta_test` (3): `backhand2hands, forehand_volley, slice_service`
+
+**Por quê**: 12 classes não comportam 5-way em todos os splits. Com 7/2/3 e
+5-way, meta_val e meta_test eram pulados por terem menos de 5 classes (entrada
+de 2026-05-05 abaixo). Com n_way por split, validação e teste rodam 3-way com
+todas as classes do split em cada episódio.
+
+**Alternativa considerada**: 4/4/4 com 4-way em todos os splits (README, seção
+"Splits").
+
+**Riscos**:
+
+- Acurácias 3-way não são comparáveis às da literatura de FSAR, que reporta 5-way.
+- O meta-teste tem só 3 classes, e uma delas (`slice_service`) é a de maior F1
+  em todas as configurações.
+- O default da CLI do `episode_sampler.py` continua 7/2/3; são os configs e o
+  alvo `make episodes-6-3-3` que fixam 6/3/3.
+
+---
+
 ## 2026-05-05 — Esqueletos tratados como vídeo (não como coordenadas T×J×C)
 
 Inspecionando `dataset/VIDEO_Skelet2D/` e `dataset/VIDEO_Skelet3D/`, todos os
@@ -37,6 +124,9 @@ coords são no-op enquanto as chaves não existem no dict).
 ---
 
 ## 2026-05-05 — Divisão de classes 7/2/3 com seed=42
+
+> **Substituída** pela partição 6/3/3 (entrada de 2026-05-22 acima). Fica como
+> registro; o default da CLI do sampler ainda é 7/2/3.
 
 Mantive o default sugerido pelo orientador (7/2/3) e tornei configurável via
 `--train-classes/--val-classes/--test-classes`. Com `seed=42` a divisão
