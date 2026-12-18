@@ -44,6 +44,8 @@ def summarize(results_dir: Path) -> pd.DataFrame:
         method = run['method']
         if method == 'supervised':  # one checkpoint, scored with two heads
             method += '_protonet' if '_protonet' in metrics_path.stem else '_linear'
+        if '_cl2n' in metrics_path.stem:
+            method += '_cl2n'
 
         f1 = per_class_f1(confusion)
         row = {

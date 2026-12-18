@@ -10,14 +10,19 @@ OR re-samples episodes with the saved config, then reports
 
 Outputs land under ``outputs/results/<run_id>/`` as ``metrics.json`` plus a
 confusion-matrix PNG. ``--speed-split beginner_to_expert`` (support from
-p1–p31, query from p32–p55) or ``expert_to_beginner`` evaluates the speed
-robustness subgroup instead; its files get a ``_<mode>`` suffix, so they sit
+p1–p31, query from p32–p55), ``expert_to_beginner`` or their same-level
+counterparts ``beginner_to_beginner`` and ``expert_to_expert`` evaluate a skill
+level scenario instead; its files get a ``_<mode>`` suffix, so they sit
 next to the standard ones. ``--k-shot`` evaluates the checkpoint at another K
 than its config (one supervised model, tested at K=1 and K=5); its files get a
 ``_<k>shot`` suffix. ``--head protonet`` scores the checkpoint's encoder with
 the ProtoNet head instead of its own (supervised encoder + prototypes, which
 isolates the training from the test-time classifier); its files get a
-``_<head>`` suffix.
+``_<head>`` suffix. ``--cl2n`` centres and L2-normalises the embeddings before
+the ProtoNet head, as in SimpleShot; its files get a ``_cl2n`` suffix.
+
+The encoder is frozen and the eval transform has no randomness, so each clip is
+encoded once and every episode is scored on the stored embeddings.
 '''
 from __future__ import annotations
 
@@ -27,23 +32,25 @@ import json
 import sys
 from collections.abc import Sequence
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
-import numpy as np
 import torch
+from torch.nn import functional as F
 
 if __package__ in (None, ''):
     _REPO_ROOT = Path(__file__).resolve().parents[2]
     if str(_REPO_ROOT) not in sys.path:
         sys.path.insert(0, str(_REPO_ROOT))
 
-from src.data.episode_sampler import EpisodeSampler  # noqa: E402
+from src.data.episode_sampler import SPEED_MODES, EpisodeSampler  # noqa: E402
 from src.data.loader import (  # noqa: E402
     ACTION_LABELS,
     PATH_COLUMNS,
     ThetisDataset,
     load_exclusions,
 )
+from src.models.base import EpisodicModel  # noqa: E402
 from src.models.factory import METHODS, build_encoder, build_model  # noqa: E402
 from src.training.meta_trainer import (  # noqa: E402
     EpisodeLoader,
@@ -65,15 +72,11 @@ def _iter_episodes_from_jsonl(path: Path):
             yield json.loads(line)
 
 
-def _iter_episodes_from_sampler(
-    cfg: dict[str, Any],
-    n_episodes: int,
-    speed_split: str = 'none',
-) -> tuple[list[dict[str, Any]], int]:
-    '''Re-sample meta_test episodes using the saved config.
+def _build_sampler(cfg: dict[str, Any], speed_split: str = 'none') -> EpisodeSampler:
+    '''Meta_test sampler from the saved config.
 
-    Returns ``(episodes, n_way)``. Falls back to ``n_way`` from ``episode.n_way``
-    when the config does not specify a test-time override.
+    Falls back to ``n_way`` from ``episode.n_way`` when the config does not
+    specify a test-time override.
     '''
     import pandas as pd  # noqa: PLC0415
 
@@ -92,12 +95,11 @@ def _iter_episodes_from_sampler(
         seed=seed,
     )
     ep_cfg = cfg['episode']
-    n_way_test = int(ep_cfg.get('n_way_test', ep_cfg['n_way']))
     manifest_path = Path(cfg['data']['manifest_path']).resolve()
     modality = cfg['modalities'][0]
-    sampler = EpisodeSampler(
+    return EpisodeSampler(
         manifest_path=manifest_path,
-        n_way=n_way_test,
+        n_way=int(ep_cfg.get('n_way_test', ep_cfg['n_way'])),
         k_shot=int(ep_cfg['k_shot']),
         q_query=int(ep_cfg['q_query']),
         splits=splits,
@@ -111,8 +113,37 @@ def _iter_episodes_from_sampler(
         ),
         strict=False,
     )
+
+
+def _iter_episodes_from_sampler(
+    cfg: dict[str, Any],
+    n_episodes: int,
+    speed_split: str = 'none',
+) -> tuple[list[dict[str, Any]], int]:
+    '''Re-sample meta_test episodes using the saved config. Returns ``(episodes, n_way)``.'''
+    sampler = _build_sampler(cfg, speed_split)
     eps = [sampler.sample_episode('meta_test', i) for i in range(n_episodes)]
-    return eps, n_way_test
+    return eps, sampler.n_way
+
+
+def encode_clips(
+    model: EpisodicModel, loader: EpisodeLoader, sample_ids: Sequence[str], device: torch.device
+) -> dict[str, torch.Tensor]:
+    '''``sample_id → embedding``, encoding each clip once. Call under ``no_grad`` with the model in eval mode.'''
+    # In eval() BatchNorm uses running stats, so the chunk size only bounds memory.
+    chunk = model.encoder_batch_size or 16
+    embeddings: dict[str, torch.Tensor] = {}
+    for start in range(0, len(sample_ids), chunk):
+        ids = sample_ids[start : start + chunk]
+        embeddings.update(zip(ids, model.encoder(loader.load(ids).to(device)), strict=True))
+    return embeddings
+
+
+def center_and_normalize(
+    embeddings: dict[str, torch.Tensor], center: torch.Tensor
+) -> dict[str, torch.Tensor]:
+    '''CL2N of SimpleShot (Wang et al. 2019): subtract the meta-train mean, then scale to unit L2 norm.'''
+    return {sid: F.normalize(emb - center, dim=-1) for sid, emb in embeddings.items()}
 
 
 def run_eval(
@@ -126,6 +157,7 @@ def run_eval(
     head: str | None = None,
     manifest_path: str | Path | None = None,
     dataset_root: str | Path | None = None,
+    cl2n: bool = False,
 ) -> dict[str, Any]:
     '''Evaluate a checkpoint against ``meta_test`` episodes.
 
@@ -133,6 +165,7 @@ def run_eval(
     loading only the checkpoint's encoder (so the head must have no weights: protonet).
     ``manifest_path`` / ``dataset_root`` replace the paths saved in the checkpoint,
     which belong to the machine that trained it (``/kaggle/...``).
+    ``cl2n`` applies :func:`center_and_normalize` before the ProtoNet head.
     '''
     ckpt_path = Path(checkpoint_path).resolve()
     blob = torch.load(ckpt_path, map_location='cpu', weights_only=False)
@@ -147,6 +180,8 @@ def run_eval(
     if head is not None:
         cfg['method'] = head
         cfg.pop('model', None)  # the checkpoint head's kwargs don't apply to the new head
+    if cl2n and cfg['method'] != 'protonet':
+        raise ValueError(f"--cl2n needs the ProtoNet head (--head protonet); got method {cfg['method']!r}")
     modality = cfg['modalities'][0]
     if modality not in PATH_COLUMNS:
         raise ValueError(f'unknown modality {modality!r}')
@@ -157,8 +192,6 @@ def run_eval(
 
     encoder_cfg = cfg.get('encoder', {})
     encoder = build_encoder(encoder_cfg, pretrained=False)
-    # Chunked encoding only bounds memory here: in eval() BatchNorm uses running
-    # stats, so the chunk size does not change the embeddings.
     model = build_model(cfg, encoder, encoder_batch_size=encoder_cfg.get('batch_size')).to(device)
     state = blob['model_state']
     if head is not None:  # strict load below fails loudly if the new head has weights of its own
@@ -167,13 +200,6 @@ def run_eval(
     model.eval()
 
     eval_transform = build_eval_transform(cfg['data'])
-    # Same decode cache as training: meta_test re-samples the small test-class
-    # pool (~495 clips) across ~1000 episodes, so caching each clip once —
-    # resized to resize_size, which matches build_eval_transform's ResizeVideo,
-    # so results are byte-identical — removes the redundant-decode cost (~0.4 GB
-    # RAM). Honours data.cache_decoded from the saved config (default on).
-    resize_size = int(cfg['data'].get('resize_size', 128))
-    cache_decoded = bool(cfg['data'].get('cache_decoded', True))
     dataset = ThetisDataset(
         manifest_path=Path(cfg['data']['manifest_path']).resolve(),
         modalities=[modality],
@@ -181,8 +207,6 @@ def run_eval(
         transform=None,
         frame_count=int(cfg['data'].get('frame_count', 16)),
         return_tensors=True,
-        cache=cache_decoded,
-        cache_resize=resize_size if cache_decoded else None,
     )
     loader = EpisodeLoader(dataset, modality=modality, transform=eval_transform)
 
@@ -205,9 +229,21 @@ def run_eval(
     canonical_classes: list[str] = []
 
     with torch.no_grad():
+        clip_ids = sorted({
+            sid for ep in episodes for part in ('support', 'query') for ids in ep[part].values() for sid in ids
+        })
+        embeddings = encode_clips(model, loader, clip_ids, device)
+        if cl2n:
+            base = _build_sampler(cfg)  # for its clip pool: modality filter and exclusions, as in training
+            base_ids = base.df.loc[base.df['action_label'].isin(base.splits['meta_train']), 'sample_id'].tolist()
+            center = torch.stack(list(encode_clips(model, loader, base_ids, device).values())).mean(dim=0)
+            embeddings = center_and_normalize(embeddings, center)
+        # assemble_episode_tensors only calls .load(ids); here it returns embeddings instead of frames
+        stored = SimpleNamespace(load=lambda ids: torch.stack([embeddings[sid] for sid in ids]))
+
         for ep in episodes:
-            tensors = assemble_episode_tensors(loader, ep, device)
-            out = model(
+            tensors = assemble_episode_tensors(stored, ep, device)
+            out = model.score(
                 tensors['support'],
                 tensors['query'],
                 tensors['support_labels'],
@@ -236,7 +272,12 @@ def run_eval(
     run_id = cfg.get('run_id') or ckpt_path.parent.name
     results_dir = Path(output_root) / 'results' / run_id
     results_dir.mkdir(parents=True, exist_ok=True)
-    parts = [None if k_shot is None else f'{k_shot}shot', head, None if speed_split == 'none' else speed_split]
+    parts = [
+        None if k_shot is None else f'{k_shot}shot',
+        head,
+        'cl2n' if cl2n else None,
+        None if speed_split == 'none' else speed_split,
+    ]
     suffix = ''.join(f'_{part}' for part in parts if part)
     metrics_path = results_dir / f'metrics{suffix}.json'
     confusion_csv = results_dir / f'confusion{suffix}.csv'
@@ -247,6 +288,7 @@ def run_eval(
         'checkpoint': str(ckpt_path),
         'evaluated_at': _dt.datetime.now(_dt.timezone.utc).isoformat(timespec='seconds'),
         'method': cfg['method'],
+        'cl2n': cl2n,
         'n_episodes': len(accs),
         'speed_split': speed_split,
         'n_way': int(n_way),
@@ -311,9 +353,15 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         '--speed-split',
-        choices=['none', 'beginner_to_expert', 'expert_to_beginner'],
+        choices=[mode for mode in SPEED_MODES if mode != 'both'],
         default='none',
-        help='Speed-robustness subgroup: support from one skill level, query from the other.',
+        help='Skill-level scenario: which level the support comes from, and which the query comes from.',
+    )
+    parser.add_argument(
+        '--cl2n',
+        action='store_true',
+        help='Centre the embeddings on the meta-train mean and L2-normalise them before the ProtoNet head '
+        '(SimpleShot). Needs the protonet head. Files get a _cl2n suffix.',
     )
     return parser
 
@@ -332,6 +380,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         head=args.head,
         manifest_path=args.manifest,
         dataset_root=args.dataset_root,
+        cl2n=args.cl2n,
     )
     return 0
 

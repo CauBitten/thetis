@@ -10,6 +10,9 @@ the CLI when writing pre-computed episodes.
 Speed-robustness modes:
     ``beginner_to_expert``  support drawn only from p1–p31, query from p32–p55.
     ``expert_to_beginner``  support from p32–p55, query from p1–p31.
+    ``beginner_to_beginner`` / ``expert_to_expert``  support and query from the
+                            same level but, as in the two modes above, never
+                            from the same player within an episode.
     ``both``                writes both episodes_speed_b2e.jsonl and
                             episodes_speed_e2b.jsonl per split alongside the
                             unrestricted episodes.jsonl.
@@ -37,7 +40,14 @@ if __package__ in (None, ''):
 
 from src.data.loader import ACTION_LABELS, manifest_sha1  # noqa: E402
 
-SPEED_MODES: tuple[str, ...] = ('none', 'beginner_to_expert', 'expert_to_beginner', 'both')
+#: mode → (skill level of the support, skill level of the query)
+SKILL_LEVELS: dict[str, tuple[str, str]] = {
+    'beginner_to_expert': ('beginner', 'expert'),
+    'expert_to_beginner': ('expert', 'beginner'),
+    'beginner_to_beginner': ('beginner', 'beginner'),
+    'expert_to_expert': ('expert', 'expert'),
+}
+SPEED_MODES: tuple[str, ...] = ('none', *SKILL_LEVELS, 'both')
 SPLIT_NAMES: tuple[str, ...] = ('meta_train', 'meta_val', 'meta_test')
 
 
@@ -161,8 +171,12 @@ class EpisodeSampler:
         cls: str,
         rng: np.random.Generator,
         speed_mode: str,
+        query_actors: set[str] | None = None,
     ) -> tuple[list[str], list[str]] | None:
-        '''Return ``(support_ids, query_ids)`` or ``None`` if the class can't satisfy K+Q.'''
+        '''Return ``(support_ids, query_ids)`` or ``None`` if the class can't satisfy K+Q.
+
+        ``query_actors``, when given, supply the query and are kept out of the support.
+        '''
         candidates = self._candidates_for_class(cls)
         if speed_mode in ('none',):
             ids = candidates['sample_id'].tolist()
@@ -171,20 +185,42 @@ class EpisodeSampler:
             chosen = rng.choice(ids, size=self.k_shot + self.q_query, replace=False).tolist()
             return chosen[: self.k_shot], chosen[self.k_shot :]
 
-        if speed_mode == 'beginner_to_expert':
-            support_pool = candidates[candidates['skill_level'] == 'beginner']['sample_id'].tolist()
-            query_pool = candidates[candidates['skill_level'] == 'expert']['sample_id'].tolist()
-        elif speed_mode == 'expert_to_beginner':
-            support_pool = candidates[candidates['skill_level'] == 'expert']['sample_id'].tolist()
-            query_pool = candidates[candidates['skill_level'] == 'beginner']['sample_id'].tolist()
-        else:
+        if speed_mode not in SKILL_LEVELS:
             raise ValueError(f'unsupported speed_mode in _sample_class: {speed_mode}')
+        support_level, query_level = SKILL_LEVELS[speed_mode]
+        support_rows = candidates[candidates['skill_level'] == support_level]
+        query_rows = candidates[candidates['skill_level'] == query_level]
+        if query_actors is not None:
+            support_rows = support_rows[~support_rows['actor'].isin(query_actors)]
+            query_rows = query_rows[query_rows['actor'].isin(query_actors)]
+        support_pool = support_rows['sample_id'].tolist()
+        query_pool = query_rows['sample_id'].tolist()
 
         if len(support_pool) < self.k_shot or len(query_pool) < self.q_query:
             return None
         support = rng.choice(support_pool, size=self.k_shot, replace=False).tolist()
         query = rng.choice(query_pool, size=self.q_query, replace=False).tolist()
         return support, query
+
+    def _draw_query_actors(self, classes: Sequence[str], level: str, rng: np.random.Generator) -> set[str]:
+        '''Random half of the level's players, to supply the query while the other half supplies the support.
+
+        Redrawn until every class has Q clips in one half and K in the other: skeleton
+        clips are missing for ~39% of the takes, so some halves fall short.
+        '''
+        pool = self.df[(self.df['skill_level'] == level) & self.df['action_label'].isin(classes)]
+        actors = sorted(pool['actor'].unique())
+        for _ in range(100):
+            half = set(rng.permutation(actors)[: len(actors) // 2].tolist())
+            is_query = pool['actor'].isin(half)
+            n_query = pool[is_query]['action_label'].value_counts().reindex(classes, fill_value=0)
+            n_support = pool[~is_query]['action_label'].value_counts().reindex(classes, fill_value=0)
+            if n_query.min() >= self.q_query and n_support.min() >= self.k_shot:
+                return half
+        raise ValueError(
+            f'no split of the {len(actors)} {level} players leaves K={self.k_shot} support and '
+            f'Q={self.q_query} query clips in each of {list(classes)}'
+        )
 
     # ------------------------------------------------------------------ public API
 
@@ -207,6 +243,13 @@ class EpisodeSampler:
                 f'split {split!r} has {len(available_classes)} usable classes, need n_way={self.n_way}'
             )
 
+        support_level, query_level = SKILL_LEVELS.get(mode, (None, None))
+        query_actors = (
+            self._draw_query_actors(available_classes, query_level, rng)
+            if query_level is not None and support_level == query_level
+            else None
+        )
+
         chosen_classes: list[str] = []
         support: dict[str, list[str]] = {}
         query: dict[str, list[str]] = {}
@@ -219,7 +262,7 @@ class EpisodeSampler:
             if len(remaining) < self.n_way - len(chosen_classes):
                 break
             cls = str(rng.choice(remaining))
-            sampled = self._sample_class(cls, rng, mode)
+            sampled = self._sample_class(cls, rng, mode, query_actors)
             if sampled is None:
                 if self.strict:
                     raise ValueError(
@@ -381,6 +424,12 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.speed_split in ('expert_to_beginner', 'both'):
         _emit('expert_to_beginner', 'episodes_speed_e2b.jsonl')
+
+    if args.speed_split == 'beginner_to_beginner':
+        _emit('beginner_to_beginner', 'episodes_speed_b2b.jsonl')
+
+    if args.speed_split == 'expert_to_expert':
+        _emit('expert_to_expert', 'episodes_speed_e2e.jsonl')
 
     if manifest_sha1_seen is None:
         # No eligible splits — still build a sampler just to compute the manifest hash.

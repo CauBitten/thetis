@@ -12,8 +12,8 @@ A head scores an episode in two steps, so the trainer can stream the query set:
    which is what makes the micro-batched backward of
    ``meta_trainer._train_step_streaming`` exact.
 
-``forward`` composes the two over the whole episode and adds the
-cross-entropy; subclasses implement only the two steps, plus
+``score`` composes the two over an episode's embeddings and adds the
+cross-entropy, and ``forward`` encodes the videos first; subclasses implement only the two steps, plus
 :meth:`EpisodicModel.auxiliary_loss` when the method has an extra loss term
 (SAFSAR's global classifier). The encoder is
 decoupled: clip-level encoders return ``(B, D)``, per-frame encoders
@@ -123,11 +123,24 @@ class EpisodicModel(nn.Module):
 
         combined = torch.cat([support, query], dim=0)
         embeddings = self._encode(combined, encoder_batch_size)
+        return self.score(
+            embeddings[:n_support], embeddings[n_support:], support_labels, query_labels, n_way, class_names
+        )
 
-        state = self.support_state(embeddings[:n_support], support_labels, n_way, class_names)
-        logits = self.query_logits(embeddings[n_support:], state)
+    def score(
+        self,
+        support_emb: torch.Tensor,
+        query_emb: torch.Tensor,
+        support_labels: torch.Tensor,
+        query_labels: torch.Tensor,
+        n_way: int,
+        class_names: Sequence[str] | None = None,
+    ) -> EpisodeOutput:
+        '''The head alone, on embeddings already computed by the encoder.'''
+        state = self.support_state(support_emb, support_labels, n_way, class_names)
+        logits = self.query_logits(query_emb, state)
         loss = F.cross_entropy(logits, query_labels)
-        for emb, labels in ((embeddings[:n_support], support_labels), (embeddings[n_support:], query_labels)):
+        for emb, labels in ((support_emb, support_labels), (query_emb, query_labels)):
             aux = self.auxiliary_loss(emb, labels, class_names)
             if aux is not None:
                 loss = loss + aux

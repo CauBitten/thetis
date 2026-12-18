@@ -151,3 +151,33 @@ def test_episode_speed_split_expert_to_beginner(
     for cls in ep['classes']:
         assert all(skill[sid] == 'expert' for sid in ep['support'][cls])
         assert all(skill[sid] == 'beginner' for sid in ep['query'][cls])
+
+
+@pytest.mark.parametrize('level', ['beginner', 'expert'])
+def test_episode_same_level_keeps_players_apart(manifest_path: Path, level: str) -> None:
+    '''Skeleton clips are the scarce case: some halves of the players can't supply K+Q and must be redrawn.'''
+    sampler = EpisodeSampler(
+        manifest_path=manifest_path,
+        n_way=3, k_shot=5, q_query=15,
+        splits=split_classes(list(ACTION_LABELS), 6, 3, 3, seed=42), seed=44,
+        speed_split=f'{level}_to_{level}', modality='skeleton_2d',
+    )
+    df = pd.read_csv(manifest_path, dtype={'actor': str}, keep_default_na=False).set_index('sample_id')
+    for i in range(100):
+        ep = sampler.sample_episode('meta_test', i)
+        support = [sid for ids in ep['support'].values() for sid in ids]
+        query = [sid for ids in ep['query'].values() for sid in ids]
+        assert (len(support), len(query)) == (15, 45)
+        assert set(df.loc[support + query, 'skill_level']) == {level}
+        assert set(df.loc[support, 'actor']).isdisjoint(df.loc[query, 'actor'])
+
+
+def test_episode_same_level_fails_when_players_are_too_few(manifest_path: Path) -> None:
+    sampler = EpisodeSampler(
+        manifest_path=manifest_path,
+        n_way=3, k_shot=5, q_query=60,
+        splits=split_classes(list(ACTION_LABELS), 6, 3, 3, seed=42), seed=44,
+        speed_split='expert_to_expert',
+    )
+    with pytest.raises(ValueError, match='no split of the 24 expert players'):
+        sampler.sample_episode('meta_test', 0)

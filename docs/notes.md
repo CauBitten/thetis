@@ -5,6 +5,34 @@ o que foi escolhido, alternativas consideradas e os riscos conhecidos.
 
 ---
 
+## 2026-12-17 — Cenários de mesmo nível, CL2N e avaliação sobre vetores guardados
+
+Pedidos do parecer do orientador que só exigem nova avaliação.
+
+**Cenários `beginner_to_beginner` e `expert_to_expert`**: completam a grade 2×2 de
+nível do suporte × nível da consulta. Em cada episódio, os jogadores do nível são
+divididos ao acaso em duas metades, uma para o suporte e outra para a consulta.
+
+- **Por quê**: em `beginner_to_expert` e `expert_to_beginner`, suporte e consulta
+  nunca têm jogador em comum. Sem a mesma restrição, os cenários novos mudariam o
+  nível e a repetição de jogadores ao mesmo tempo.
+- **Alternativa considerada**: tirar da consulta só os jogadores sorteados para o
+  suporte. Com K = 5 são até 15 dos 24 especialistas, e faltariam consultas nos
+  esqueletos.
+- **Risco**: nos esqueletos, algumas metades não têm 15 consultas por classe; a
+  divisão é sorteada de novo até ter. O cenário padrão (`none`) continua permitindo
+  o mesmo jogador nos dois lados.
+
+**`--cl2n`**: centraliza os vetores na média dos clipes de meta-treino e normaliza em
+L2 antes dos protótipos (SimpleShot). Vale também para o ProtoNet, para que a
+comparação controlada possa usar a mesma regra de classificação nos dois.
+
+**Vetores guardados**: a avaliação codifica cada clipe uma vez e monta os episódios
+com os vetores, porque o encoder fica congelado e a transformação de teste não tem
+sorteio. Os episódios dos cenários antigos não mudam.
+
+---
+
 ## 2026-12-10 — Escopo final dos experimentos (versão do artigo)
 
 Avaliados: ProtoNet, TRX, MVP-Shot e SAFSAR, mais o supervisionado de
@@ -57,8 +85,10 @@ antigos, porque a avaliação continua episódica, em classes novas.
 
 **Riscos**:
 
-- O ajuste no suporte usa 100 épocas com lote 4; o artigo de Chen et al. fala em
-  "100 iterations". Conferir contra o código dos autores.
+- O ajuste no suporte usa 100 épocas com lote 4, igual ao código dos autores
+  (`methods/baselinefinetune.py`, `for epoch in range(100)`; conferido em
+  2026-12-16). O artigo deles fala em "100 iterations", então o nosso texto cita
+  a implementação.
 - Os vetores comparados aos protótipos não são centralizados nem normalizados
   (como no SimpleShot), o que pode subestimar a referência.
 

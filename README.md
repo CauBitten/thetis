@@ -127,7 +127,8 @@ Thetis/
 │   ├── kaggle_train_trx.ipynb         # Idem para o TRX (ResNet-50 por frame)
 │   ├── kaggle_train_mvp_shot.ipynb    # Idem para o MVP-Shot (CLIP ResNet-50 + texto)
 │   ├── kaggle_train_safsar.ipynb      # Idem para o SAFSAR (VideoMAE-Base + BERT)
-│   └── kaggle_train_supervised.ipynb  # Treino supervisionado (um modelo por modalidade)
+│   ├── kaggle_train_supervised.ipynb  # Treino supervisionado (um modelo por modalidade)
+│   └── kaggle_eval_parecer.ipynb      # Só avaliação: cenários de mesmo nível e --cl2n (parecer)
 │
 ├── experiments/
 │   ├── configs/                # Um .yaml por experimento (método × modalidade × N × K)
@@ -404,9 +405,15 @@ uv run python src/training/eval_episodic.py \
     --checkpoint outputs/checkpoints/supervised_rgb/best.pt --k-shot 5 --head protonet
 ```
 
+`--cl2n` centraliza os vetores na média do meta-treino e os normaliza (L2) antes dos
+protótipos, como no SimpleShot. Só vale com a regra do protótipo (`--head protonet` ou
+um checkpoint do ProtoNet) e acrescenta `_cl2n` ao nome dos arquivos.
+
 **Cenários de nível técnico** (pergunta de pesquisa 4): `--speed-split beginner_to_expert`
 monta os episódios de meta-teste com suporte só de iniciantes (p1–p31) e consulta
-só de especialistas (p32–p55); `expert_to_beginner` faz o contrário. Usa o mesmo
+só de especialistas (p32–p55); `expert_to_beginner` faz o contrário.
+`beginner_to_beginner` e `expert_to_expert` mantêm o nível e, como nos outros dois,
+nenhum jogador aparece no suporte e na consulta do mesmo episódio. Usa o mesmo
 checkpoint, sem treinar de novo, e grava `metrics_<modo>.json` /
 `confusion_<modo>.png` ao lado dos arquivos padrão. A opção mantém o nome
 `--speed-split`, mas os cenários separam os jogadores por nível; a velocidade de
