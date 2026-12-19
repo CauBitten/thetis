@@ -5,6 +5,47 @@ o que foi escolhido, alternativas consideradas e os riscos conhecidos.
 
 ---
 
+## 2026-12-19 — Resultados de mesmo nível e CL2N no artigo
+
+**`tables/cenarios.tex`**: acurácia média das cinco modalidades nos cinco cenários
+(padrão, I→I, E→I, I→E, E→E). **`tables/controlada.tex`** ganha dois blocos: o efeito
+da CL2N no supervisionado com protótipo e ProtoNet − supervisionado com CL2N.
+
+- **Por quê**: a média por cenário mostra o quadro 2×2 (nível do suporte × nível da
+  consulta) numa tabela só; a `nivel.tex` por modalidade continua, porque o texto
+  conta casos nela. A CL2N fica fora da `resultados.tex` para não mexer no negrito,
+  na figura de curvas e nas contagens já conferidas pelo orientador.
+- **Achados**: o nível da consulta domina (E→E > E→I nos 60 casos); com consultas de
+  iniciantes, suporte de especialistas não é pior. O ProtoNet fica acima do
+  supervisionado com CL2N nas 10 combinações (+0,9 a +8,1 p.p.).
+- **Risco**: diferenças entre cenários não são pareadas (episódios diferentes), com
+  IC de até ±1,3 p.p. O ProtoNet perde para o supervisionado com protótipo em
+  profundidade, K = 5, com consultas de iniciantes (−4,6 e −3,9 p.p.); está no texto.
+
+---
+
+## 2026-12-18 — Empates pela diferença pareada e curvas do supervisionado
+
+**Negrito da tabela de resultados**: passa a marcar o melhor de cada coluna e as
+configurações cuja diferença por episódio para ele tem IC de 95% que inclui o zero.
+
+- **Por quê**: o texto já usava a diferença pareada na comparação controlada, e o
+  parecer apontou que os empates citados na Discussão não tinham IC pareado. Com
+  o critério novo, dois "empates" somem: TRX − SAFSAR em profundidade com K = 1
+  (+0,88 ± 0,71 p.p.) e ProtoNet − TRX em esqueleto 2D com K = 5 (+0,38 ± 0,36).
+- **Alternativa considerada**: manter a sobreposição de IC. É mais conservadora,
+  mas ignora que os episódios são os mesmos e dava dois critérios no mesmo texto.
+
+**`figures/supervisionado.pdf`**: acurácia de treino e de validação do supervisionado
+por época, para responder ao orçamento de treino desigual (o ProtoNet faz 3 a 5
+vezes mais passos e vê 16 a 33 vezes mais vídeos).
+
+- **Risco**: no esqueleto 3D a acurácia de treino termina em 86%, e as curvas não
+  descartam que mais treino ajudaria ali. Um supervisionado com 10.000 passos fica
+  para quando houver GPU.
+
+---
+
 ## 2026-12-17 — Cenários de mesmo nível, CL2N e avaliação sobre vetores guardados
 
 Pedidos do parecer do orientador que só exigem nova avaliação.

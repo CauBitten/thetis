@@ -101,17 +101,30 @@ def write_table(path: Path, header: list[str], blocks: dict[str, dict[str, list[
     path.write_text('\n'.join(lines), encoding='utf-8')
 
 
-def accuracy_blocks(t: pd.DataFrame) -> dict[str, dict[str, list[str]]]:
-    '''Accuracy ± CI in the standard scenario; bold marks the best of each column and its ties.'''
+def episodes(t: pd.DataFrame, results_dir: Path, method: str, modality: str, k: int) -> np.ndarray:
+    '''Per-episode accuracies of one evaluation in the standard scenario.'''
+    metrics = json.loads((results_dir / t.loc[(method, modality, k, 'none')].metrics_file).read_text(encoding='utf-8'))
+    return np.asarray(metrics['per_episode_accuracies'])
+
+
+def accuracy_blocks(t: pd.DataFrame, results_dir: Path) -> dict[str, dict[str, list[str]]]:
+    '''Accuracy ± CI in the standard scenario; bold marks the best of each column and its ties.
+
+    A tie is a configuration whose per-episode difference to the best has a 95% CI that
+    includes zero: every configuration is scored on the same episodes, so the paired
+    difference is the test the text uses for every comparison.
+    '''
     blocks = {}
     for k in K_SHOTS:
         rows: dict[str, list[str]] = {name: [] for name in METHODS.values()}
         for modality in MODALITIES:
             column = {method: t.loc[(method, modality, k, 'none')] for method in METHODS}
-            best = max(column.values(), key=lambda row: row.accuracy)
+            best = max(column, key=lambda method: column[method].accuracy)
+            best_episodes = episodes(t, results_dir, best, modality, k)
             for method, row in column.items():
                 value = pct(row.accuracy)
-                if row.accuracy + row.ci95 >= best.accuracy - best.ci95:  # its CI reaches the best one's
+                mean, half_width = accuracy_with_ci(best_episodes - episodes(t, results_dir, method, modality, k))
+                if mean <= half_width:  # the best itself has a zero difference
                     value = f'\\textbf{{{value}}}'
                 rows[METHODS[method]].append(f'{value} $\\pm$ {pct(row.ci95)}')
         blocks[f'$K = {k}$'] = rows
@@ -125,13 +138,11 @@ def paired_blocks(t: pd.DataFrame, results_dir: Path) -> dict[str, dict[str, lis
     difference is taken episode by episode before averaging.
     '''
 
-    def episodes(method: str, modality: str, k: int) -> np.ndarray:
-        metrics = json.loads((results_dir / t.loc[(method, modality, k, 'none')].metrics_file).read_text(encoding='utf-8'))
-        return np.asarray(metrics['per_episode_accuracies'])
-
     pairs = {
         'Treinamento episódico: ProtoNet $-$ Sup. + protótipo': ('protonet', 'supervised_protonet'),
         'Classificador: Sup. + protótipo $-$ Sup. + linear': ('supervised_protonet', 'supervised_linear'),
+        'Normalização: Sup. + protótipo com CL2N $-$ Sup. + protótipo': ('supervised_protonet_cl2n', 'supervised_protonet'),
+        'Treinamento episódico: ProtoNet $-$ Sup. + protótipo com CL2N': ('protonet', 'supervised_protonet_cl2n'),
     }
     blocks = {}
     for title, (first, second) in pairs.items():
@@ -139,7 +150,9 @@ def paired_blocks(t: pd.DataFrame, results_dir: Path) -> dict[str, dict[str, lis
         for k in K_SHOTS:
             cells = []
             for modality in MODALITIES:
-                mean, half_width = accuracy_with_ci(episodes(first, modality, k) - episodes(second, modality, k))
+                mean, half_width = accuracy_with_ci(
+                    episodes(t, results_dir, first, modality, k) - episodes(t, results_dir, second, modality, k)
+                )
                 cells.append(f'{pct(mean, signed=True)} $\\pm$ {pct(half_width)}')
             rows[f'$K = {k}$'] = cells
         blocks[title] = rows
@@ -170,6 +183,24 @@ def level_blocks(t: pd.DataFrame) -> dict[str, dict[str, list[str]]]:
             rows[name] = cells
         blocks[f'$K = {k}$'] = rows
     return blocks
+
+
+SCENARIOS = {  # speed_split: column header (support→query)
+    'none': 'Padrão',
+    'beginner_to_beginner': 'I$\\rightarrow$I',
+    'expert_to_beginner': 'E$\\rightarrow$I',
+    'beginner_to_expert': 'I$\\rightarrow$E',
+    'expert_to_expert': 'E$\\rightarrow$E',
+}
+
+
+def scenario_blocks(t: pd.DataFrame) -> dict[str, dict[str, list[str]]]:
+    '''Accuracy in each level scenario, averaged over the five modalities.'''
+    mean = t.groupby(['k_shot', 'method', 'speed_split']).accuracy.mean()
+    return {
+        f'$K = {k}$': {name: [pct(mean.loc[(k, method, split)]) for split in SCENARIOS] for method, name in METHODS.items()}
+        for k in K_SHOTS
+    }
 
 
 def style_axes(ax: plt.Axes) -> None:
@@ -223,6 +254,43 @@ def plot_accuracy_curve(t: pd.DataFrame, path: Path) -> None:
     plt.close(fig)
 
 
+def plot_supervised_curves(logs_dir: Path, path: Path) -> None:
+    '''Training and validation accuracy of the supervised model per epoch, one panel per modality.'''
+    fig, axes = plt.subplots(2, 3, figsize=(6.3, 4.3), sharex=True, sharey=True, layout='constrained')
+    train_style = {'color': MUTED, 'linewidth': 1.2}
+    val_style = {'color': INK, 'linewidth': 1.6, 'marker': 'o', 'markersize': 4,
+                 'markeredgecolor': 'white', 'markeredgewidth': 0.7}
+    best_style = {'linestyle': 'none', 'marker': 'o', 'markersize': 7.5, 'color': SERIES['trx'][0],
+                  'markeredgecolor': 'white', 'markeredgewidth': 1.0}
+    for ax, (modality, title) in zip(axes.flat, MODALITIES.items(), strict=False):
+        log = json.loads((logs_dir / f'supervised_{modality}_kaggle' / 'training.json').read_text(encoding='utf-8'))
+        epochs = log['epochs']
+        val = [(e['epoch'], 100 * e['val_acc']) for e in epochs if 'val_acc' in e]
+        ax.plot([e['epoch'] for e in epochs], [100 * e['train_acc'] for e in epochs], **train_style)
+        ax.plot(*zip(*val, strict=True), clip_on=False, **val_style)
+        ax.plot(log['best_epoch'], 100 * log['best_val_acc'], clip_on=False, zorder=3, **best_style)
+        ax.set_title(title, loc='left', color=INK, fontsize=8.5)
+        ax.set_xlim(0, 50)
+        ax.set_xticks(range(0, 51, 10))
+        ax.set_ylim(40, 100)
+        ax.set_yticks(range(40, 101, 10))
+        ax.grid(axis='y', color=GRID, linewidth=0.6)
+        ax.set_axisbelow(True)
+        style_axes(ax)
+
+    legend_ax = axes.flat[-1]
+    legend_ax.axis('off')
+    legend_ax.legend(
+        [Line2D([], [], **train_style), Line2D([], [], **val_style), Line2D([], [], **best_style)],
+        ['Treinamento (6 classes)', 'Meta-validação (3-$way$ 5-$shot$)', 'Ponto usado no teste'],
+        loc='upper left', frameon=False, handlelength=3.2, labelcolor=INK, borderaxespad=0,
+    )
+    fig.supxlabel('Época', color=MUTED, fontsize=8)
+    fig.supylabel('Acurácia (%)', color=MUTED, fontsize=8)
+    fig.savefig(path)
+    plt.close(fig)
+
+
 def plot_confusion_grid(t: pd.DataFrame, results_dir: Path, path: Path, k: int = 1) -> None:
     '''Row-normalised confusion matrices in the standard scenario, summed over the modalities.'''
     fig, axes = plt.subplots(2, 3, figsize=(6.3, 4.5), sharex=True, sharey=True, layout='constrained')
@@ -258,11 +326,14 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('--results-csv', type=Path, default=Path('experiments/results.csv'))
     parser.add_argument('--results-dir', type=Path, default=Path('outputs/results'))
+    parser.add_argument('--logs-dir', type=Path, default=Path('experiments/logs'))
     parser.add_argument('--output', type=Path, default=Path('docs/article'))
     args = parser.parse_args()
 
     t = pd.read_csv(args.results_csv).set_index(KEY).sort_index()
-    expected = pd.MultiIndex.from_product([METHODS, MODALITIES, K_SHOTS, ['none', 'beginner_to_expert', 'expert_to_beginner']])
+    expected = pd.MultiIndex.from_product([METHODS, MODALITIES, K_SHOTS, SCENARIOS]).append(
+        pd.MultiIndex.from_product([['supervised_protonet_cl2n'], MODALITIES, K_SHOTS, ['none']])
+    )
     missing = expected.difference(t.index)
     if len(missing) or (t.n_episodes != 1000).any():
         raise SystemExit(f'incomplete results: {len(missing)} missing evaluations {list(missing)[:5]}, or n_episodes != 1000')
@@ -273,13 +344,15 @@ def main() -> None:
     plt.rcParams.update({'font.family': ['Arial', 'DejaVu Sans'], 'font.size': 8, 'pdf.fonttype': 42})
 
     modality_header = list(MODALITIES.values())
-    write_table(tables / 'resultados.tex', ['Método', *modality_header], accuracy_blocks(t))
+    write_table(tables / 'resultados.tex', ['Método', *modality_header], accuracy_blocks(t, args.results_dir))
     write_table(tables / 'controlada.tex', ['Diferença', *modality_header], paired_blocks(t, args.results_dir))
     write_table(tables / 'f1.tex', ['Método', *(header for header, _ in CLASSES.values()), 'F1 macro'], f1_blocks(t))
     write_table(tables / 'nivel.tex', ['Método', *modality_header], level_blocks(t))
+    write_table(tables / 'cenarios.tex', ['Método', *SCENARIOS.values()], scenario_blocks(t))
     plot_accuracy_curve(t, figures / 'curva.pdf')
     plot_confusion_grid(t, args.results_dir, figures / 'confusao.pdf')
-    print(f'4 tables -> {tables}, 2 figures -> {figures}')
+    plot_supervised_curves(args.logs_dir, figures / 'supervisionado.pdf')
+    print(f'5 tables -> {tables}, 3 figures -> {figures}')
 
 
 if __name__ == '__main__':
